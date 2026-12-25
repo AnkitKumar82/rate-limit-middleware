@@ -13,7 +13,11 @@ import {
  * Returns 1 if the request is allowed, 0 if the limit is exceeded.
  *
  * Redis executes Lua scripts atomically, so concurrent requests are serialized
- * and cannot exceed the configured limit.
+ * and cannot exceed the configured limit. The current bin key always ends up
+ * with a millisecond TTL: keys created by this script get PEXPIRE on first
+ * increment, and any pre-existing key without a TTL (e.g. a legacy key written
+ * by an older non-atomic SET + EXPIRE path) is repaired so it can never
+ * persist indefinitely.
  */
 const SHOULD_ALLOW_LUA_SCRIPT = `
 local total = 0
@@ -27,7 +31,7 @@ if total >= tonumber(ARGV[1]) then
   return 0
 end
 local newCount = redis.call('INCR', KEYS[1])
-if newCount == 1 then
+if newCount == 1 or redis.call('PTTL', KEYS[1]) < 0 then
   redis.call('PEXPIRE', KEYS[1], ARGV[2])
 end
 return 1
