@@ -8,7 +8,7 @@ import {
  * Atomically checks the rate limit and increments the current bin.
  *
  * KEYS[1..N] are the bin keys, ordered from the current bin (KEYS[1]) to the oldest bin.
- * ARGV[1] is the max hits limit, ARGV[2] is the bin TTL in seconds.
+ * ARGV[1] is the max hits limit, ARGV[2] is the bin TTL in milliseconds.
  *
  * Returns 1 if the request is allowed, 0 if the limit is exceeded.
  *
@@ -28,7 +28,7 @@ if total >= tonumber(ARGV[1]) then
 end
 local newCount = redis.call('INCR', KEYS[1])
 if newCount == 1 then
-  redis.call('EXPIRE', KEYS[1], ARGV[2])
+  redis.call('PEXPIRE', KEYS[1], ARGV[2])
 end
 return 1
 `
@@ -100,7 +100,7 @@ class RedisStore implements Store {
     // concurrent requests are serialized and cannot exceed maxHits
     const result = await this.client.eval(SHOULD_ALLOW_LUA_SCRIPT, {
       keys: prefixedBinKeys,
-      arguments: [String(maxHits), String(Math.floor(this.ttlInMS / 1000))]
+      arguments: [String(maxHits), String(Math.max(1, Math.floor(this.ttlInMS)))]
     })
 
     return result === 1
