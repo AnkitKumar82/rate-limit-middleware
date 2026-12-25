@@ -21,7 +21,7 @@ const makeStore = (timeFrameInMs = 2000) => {
 
 const closeStore = async (store) => {
   try {
-    await store.client.destroy()
+    await store.client.quit()
   } catch (error) {
     // ignore teardown errors; the client is already closed
   }

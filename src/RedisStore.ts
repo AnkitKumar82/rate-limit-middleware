@@ -73,7 +73,11 @@ class RedisStore implements Store {
     this.client.connect()
 
     process.on('beforeExit', async () => {
-      await this.client.quit()
+      try {
+        await this.client.quit()
+      } catch (error) {
+        // ignore teardown errors; the client is already closed
+      }
     })
   }
 
