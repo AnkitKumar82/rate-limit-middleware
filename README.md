@@ -19,7 +19,7 @@ $ npm install --save @k_ankit/rate-limiter
 | store                     | `String`   | IN_MEMORY         | Store to be used to store the data, Allowed: 'IN_MEMORY', 'REDIS'                           |
 | redisConnectionConfig     | `Object`   |                   | Store Client Config to be used to store the data, Must be provided if `REDIS` store is used |
 
-Note: If `clientIdentifierHeader` and `clientIdentifierExtracter` are not provided Ip address is used as client identifier
+Note: If `clientIdentifierHeader` and `clientIdentifierExtracter` are not provided Ip address is used as client identifier. If both are configured, `clientIdentifierHeader` takes precedence. When provided, `clientIdentifierHeader` must be a non-empty string and `clientIdentifierExtracter` must be a function; invalid configurations throw an `RL::INVALID_CONFIG` error. If the configured header is missing/empty on a request, or the extractor throws or returns an empty identifier, resolution falls back to the client IP address instead of crashing.
 
 ## Usage
 

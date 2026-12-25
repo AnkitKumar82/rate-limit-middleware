@@ -24,13 +24,13 @@ export interface CreateRateLimiterInput {
   /**
    * Identifier Header for the client
    *
-   * If `clientIdentifierHeader` and `clientIdentifierExtracter` are not provided Ip address is used as client identifier
+   * If neither `clientIdentifierHeader` nor `clientIdentifierExtracter` is provided, the Ip address is used as client identifier. If both are configured, `clientIdentifierHeader` takes precedence. When provided, `clientIdentifierHeader` must be a non-empty string; if the header is missing or empty on a request, resolution falls through to `clientIdentifierExtracter` and then to the client IP address.
    */
   clientIdentifierHeader?: string
   /**
    * Extract custom identifiers for clients
    *
-   * If `clientIdentifierHeader` and `clientIdentifierExtracter` are not provided Ip address is used as client identifier
+   * If neither `clientIdentifierHeader` nor `clientIdentifierExtracter` is provided, the Ip address is used as client identifier. If both are configured, `clientIdentifierHeader` takes precedence. When provided, `clientIdentifierExtracter` must be a function; if it throws or resolves to an empty/invalid identifier, resolution falls through to the client IP address.
    */
   clientIdentifierExtracter?: (req: Request, res: Response, next: NextFunction) => Promise<string>
   /**

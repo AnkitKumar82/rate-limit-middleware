@@ -1,2 +1,2 @@
 export * from './Types'
-export { createRateLimiter } from './RateLimiter'
+export { createRateLimiter, validateClientIdentifierConfig, resolveClientIdentifier } from './RateLimiter'
