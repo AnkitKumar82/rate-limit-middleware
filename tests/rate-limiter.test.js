@@ -141,7 +141,9 @@ test('middleware instances do not share state', async () => {
   assert.strictEqual(allowed.nextCalled, true, 'second limiter instance has independent state')
 })
 
-test('middleware falls back to x-forwarded-for / remote address when no identifier config is given', async () => {
+test('middleware ignores spoofed x-forwarded-for and buckets by remote address when no identifier config is given', async () => {
+  // Issue #4: with trust proxy disabled (the default), Express's request.ip is
+  // the socket address and X-Forwarded-For must NOT create new identities.
   const middleware = createRateLimiter({
     timeFrameInMs: 100,
     maxHits: 1
@@ -153,9 +155,15 @@ test('middleware falls back to x-forwarded-for / remote address when no identifi
   const blocked = await send(middleware, { 'x-forwarded-for': '10.0.0.1' }, '127.0.0.1')
   assert.strictEqual(blocked.res.statusCode, 429)
 
-  // A different forwarded-for value is a different client
-  const other = await send(middleware, { 'x-forwarded-for': '10.0.0.2' }, '127.0.0.1')
-  assert.strictEqual(other.nextCalled, true, 'different forwarded-for value is treated as a different client')
+  // A spoofed forwarded-for value must NOT create a new identity: the same
+  // remote address means the same bucket, so the request stays blocked.
+  const spoofed = await send(middleware, { 'x-forwarded-for': '10.0.0.2' }, '127.0.0.1')
+  assert.strictEqual(spoofed.nextCalled, false, 'spoofed forwarded-for value must not bypass the rate limit')
+  assert.strictEqual(spoofed.res.statusCode, 429)
+
+  // A genuinely different remote address is a different client.
+  const otherIp = await send(middleware, {}, '10.0.0.9')
+  assert.strictEqual(otherIp.nextCalled, true, 'a different remote address is a different client')
 })
 
 test('middleware uses custom statusCode and message when configured', async () => {

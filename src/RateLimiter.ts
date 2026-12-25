@@ -119,6 +119,10 @@ async function _resolveClientIdentifier (config: CreateRateLimiterInput, request
     }
   }
 
-  const xForwardedFor = typeof request.headers['x-forwarded-for'] === 'string' ? request.headers['x-forwarded-for'] : ''
-  return xForwardedFor || request.socket.remoteAddress || ''
+  // Use Express's request.ip, which respects the app's `trust proxy` setting:
+  // with trust proxy disabled (default) it returns the socket address and ignores
+  // spoofable X-Forwarded-For headers; with trust proxy enabled it parses XFF per
+  // Express's rules.
+  const ipIdentifier = request.ip || request.socket?.remoteAddress || ''
+  return typeof ipIdentifier === 'string' && ipIdentifier.trim() !== '' ? ipIdentifier : ''
 }
