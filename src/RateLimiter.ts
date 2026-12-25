@@ -21,14 +21,11 @@ export function createRateLimiter (customConfig: CreateRateLimiterInput): Create
 
   switch (config.store) {
     case STORE_ENUM.IN_MEMORY: {
-      const inMemoryStoreConfig = { prefix: config.prefix }
+      const inMemoryStoreConfig = {
+        prefix: config.prefix,
+        timeFrameInMs: config.timeFrameInMs
+      }
       memoryStore = new InMemoryStore(inMemoryStoreConfig)
-
-      setTimeout(() => {
-        if ((memoryStore.clearAll != null) && typeof memoryStore.clearAll === 'function') {
-          memoryStore.clearAll()
-        }
-      }, config.timeFrameInMs)
 
       break
     }
