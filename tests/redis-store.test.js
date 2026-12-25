@@ -188,3 +188,86 @@ test('Redis operation failures surface as errors instead of silently allowing re
   )
   assert.ok(!stdout.includes('RESOLVED:true'), 'a failed Redis must never silently allow requests')
 })
+// --- Issue #5: Redis bucket expiration and TTL precision ---
+
+test('issue #5: TTL below one second (500ms) enforces maxHits and recovers after the window', async () => {
+  const store = makeStore(500)
+  const maxHits = 3
+
+  try {
+    for (let i = 0; i < maxHits; i++) {
+      assert.strictEqual(await store.shouldAllow('client-a', maxHits), true, `request ${i + 1} should be allowed`)
+    }
+
+    // With the old EXPIRE floor(ttl/1000) logic this TTL was 0, the key was
+    // deleted immediately and the limit was never enforced.
+    for (let i = 0; i < 3; i++) {
+      assert.strictEqual(await store.shouldAllow('client-a', maxHits), false, 'requests beyond maxHits must be blocked within a sub-second window')
+    }
+
+    await sleep(500 + 250)
+    assert.strictEqual(await store.shouldAllow('client-a', maxHits), true, 'client recovers after the sub-second window expires')
+  } finally {
+    await closeStore(store)
+  }
+})
+
+test('issue #5: sub-second window boundary cycles repeat correctly', async () => {
+  const store = makeStore(500)
+  const maxHits = 2
+
+  try {
+    for (let cycle = 1; cycle <= 3; cycle++) {
+      assert.strictEqual(await store.shouldAllow('client-a', maxHits), true, `cycle ${cycle}: first request allowed`)
+      assert.strictEqual(await store.shouldAllow('client-a', maxHits), true, `cycle ${cycle}: second request allowed`)
+      assert.strictEqual(await store.shouldAllow('client-a', maxHits), false, `cycle ${cycle}: third request blocked`)
+
+      await sleep(500 + 250)
+    }
+  } finally {
+    await closeStore(store)
+  }
+})
+
+test('issue #5: 100 concurrent requests with a sub-second window allow exactly maxHits', async () => {
+  const store = makeStore(500)
+  const maxHits = 10
+
+  try {
+    const results = await Promise.all(
+      Array.from({ length: 100 }, () => store.shouldAllow('client-a', maxHits))
+    )
+    const allowed = results.filter(Boolean).length
+    assert.strictEqual(allowed, maxHits, 'exactly maxHits concurrent requests are allowed within a sub-second window')
+  } finally {
+    await closeStore(store)
+  }
+})
+
+test('issue #5: bin keys receive a live millisecond TTL and expire (no persistent keys)', async () => {
+  const ttlInMS = 500
+  const store = makeStore(ttlInMS)
+  const maxHits = 3
+
+  try {
+    assert.strictEqual(await store.shouldAllow('client-a', maxHits), true)
+
+    // Every bin key created by the limiter must carry a positive TTL no larger
+    // than the configured window; none may be persistent (pTtl === -1).
+    const binKeys = await store.client.keys(`${store.prefix}::client-a::*`)
+    assert.ok(binKeys.length > 0, 'at least one bin key should exist after the first allowed request')
+
+    for (const key of binKeys) {
+      const ttl = await store.client.pTTL(key)
+      assert.ok(ttl > 0, `bin key ${key} must have a positive TTL, got ${ttl}`)
+      assert.ok(ttl <= ttlInMS, `bin key ${key} TTL ${ttl} must not exceed the configured window ${ttlInMS}`)
+    }
+
+    // After the window elapses, all bin keys must be gone: nothing persists.
+    await sleep(ttlInMS + 250)
+    const remainingKeys = await store.client.keys(`${store.prefix}::client-a::*`)
+    assert.strictEqual(remainingKeys.length, 0, `all bin keys must expire after the window, found: ${JSON.stringify(remainingKeys)}`)
+  } finally {
+    await closeStore(store)
+  }
+})
