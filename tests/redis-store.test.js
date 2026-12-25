@@ -271,3 +271,46 @@ test('issue #5: bin keys receive a live millisecond TTL and expire (no persisten
     await closeStore(store)
   }
 })
+
+test('issue #5: a pre-existing persistent key is repaired (gains a TTL) and the limit is still enforced', async () => {
+  // A 1-hour window gives 36s bins (binSize = ceil(ttl / 100)), which keeps the
+  // bin-id computation below deterministic for the duration of the test.
+  const ttlInMS = 3600000
+  const store = makeStore(ttlInMS)
+  const maxHits = 10
+
+  try {
+    // Simulate a legacy/operator-created key that exists WITHOUT a TTL, e.g.
+    // written by the old non-atomic SET + EXPIRE path where EXPIRE failed.
+    const binSizeInMS = Math.ceil(ttlInMS / 100)
+    const binId = Math.floor(Date.now() / binSizeInMS)
+    const persistentKey = store._getPrefixedBinKey('client-a', binId)
+    await store.client.set(persistentKey, '1')
+    assert.strictEqual(await store.client.pTTL(persistentKey), -1, 'pre-created key must start without a TTL')
+
+    // The pre-existing count of 1 must be honored: exactly maxHits - 1 further
+    // requests are allowed, and the limiter must never exceed the limit.
+    let allowed = 0
+    for (let i = 0; i < maxHits + 5; i++) {
+      if (await store.shouldAllow('client-a', maxHits)) allowed += 1
+    }
+    assert.strictEqual(allowed, maxHits - 1, 'exactly maxHits - 1 requests are allowed on top of the pre-existing count of 1')
+
+    // The current bin key must now carry a positive TTL: the persistent key was
+    // repaired by the atomic script, so nothing persists indefinitely.
+    const currentBinId = Math.floor(Date.now() / binSizeInMS)
+    const currentBinKey = store._getPrefixedBinKey('client-a', currentBinId)
+    const ttl = await store.client.pTTL(currentBinKey)
+    assert.ok(ttl > 0, `current bin key ${currentBinKey} must have a positive TTL after repair, got ${ttl}`)
+    assert.ok(ttl <= ttlInMS, `repaired key TTL ${ttl} must not exceed the configured window ${ttlInMS}`)
+  } finally {
+    // Clean up so no test artifacts persist in Redis, then close the client.
+    try {
+      const keys = await store.client.keys(`${store.prefix}::client-a::*`)
+      if (keys.length > 0) await store.client.del(keys)
+    } catch (error) {
+      // ignore cleanup errors
+    }
+    await closeStore(store)
+  }
+})
