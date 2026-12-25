@@ -21,6 +21,8 @@ $ npm install --save @k_ankit/rate-limiter
 
 Note: If `clientIdentifierHeader` and `clientIdentifierExtracter` are not provided Ip address is used as client identifier
 
+Note: When both `clientIdentifierHeader` and `clientIdentifierExtracter` are configured, the header takes precedence. Identifiers that are empty, whitespace-only, or non-string, and exceptions thrown by the extractor, fall back to the Ip based identifier.
+
 ## Usage
 
 ### Basic Example
