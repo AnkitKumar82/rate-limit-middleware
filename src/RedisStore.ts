@@ -4,6 +4,35 @@ import {
   RedisConnectionConfig
 } from './Types'
 
+/**
+ * Atomically checks the rate limit and increments the current bin.
+ *
+ * KEYS[1..N] are the bin keys, ordered from the current bin (KEYS[1]) to the oldest bin.
+ * ARGV[1] is the max hits limit, ARGV[2] is the bin TTL in seconds.
+ *
+ * Returns 1 if the request is allowed, 0 if the limit is exceeded.
+ *
+ * Redis executes Lua scripts atomically, so concurrent requests are serialized
+ * and cannot exceed the configured limit.
+ */
+const SHOULD_ALLOW_LUA_SCRIPT = `
+local total = 0
+for i = 1, #KEYS do
+  local v = redis.call('GET', KEYS[i])
+  if v then
+    total = total + tonumber(v)
+  end
+end
+if total >= tonumber(ARGV[1]) then
+  return 0
+end
+local newCount = redis.call('INCR', KEYS[1])
+if newCount == 1 then
+  redis.call('EXPIRE', KEYS[1], ARGV[2])
+end
+return 1
+`
+
 interface RedisStore {
   client: any
   prefix: string
@@ -54,31 +83,23 @@ class RedisStore implements Store {
 
   async shouldAllow(key: string, maxHits: number): Promise<boolean> {
     const now = Date.now()
-    const currentBinId = Math.floor(now / this.binSizeInMS)    
+    const currentBinId = Math.floor(now / this.binSizeInMS)
     const oldestBinId = currentBinId - this.binCount + 1
 
-
+    // Current bin key first, so it is passed as KEYS[1] to the Lua script
     const prefixedBinKeys = []
     for (let i = currentBinId; i >= oldestBinId; i--) {
       prefixedBinKeys.push(this._getPrefixedBinKey(key, i))
     }
 
-    const counts = await this.client.mGet(prefixedBinKeys)
-    const tCount = counts.reduce((sum: number, count: string) => sum + (parseInt(count) || 0), 0)
-    
-    if(tCount >= maxHits) return false
-    
-    // Check if current bin is present otherwise increase count
-    const currentBinCount = counts[0]
-    const currentPrefixedBinKey = this._getPrefixedBinKey(key, currentBinId)
-    if(!currentBinCount || currentBinCount === null) {
-      await this.client.set(currentPrefixedBinKey, 1)
-      await this.client.expire(currentPrefixedBinKey, Math.floor(this.ttlInMS/1000))
-    } else {
-      await this.client.incr(currentPrefixedBinKey)
-    }
+    // Read-check-increment happens atomically inside Redis:
+    // concurrent requests are serialized and cannot exceed maxHits
+    const result = await this.client.eval(SHOULD_ALLOW_LUA_SCRIPT, {
+      keys: prefixedBinKeys,
+      arguments: [String(maxHits), String(Math.floor(this.ttlInMS / 1000))]
+    })
 
-    return true
+    return result === 1
   }
 
   _getPrefixedKey (key: string): string {
