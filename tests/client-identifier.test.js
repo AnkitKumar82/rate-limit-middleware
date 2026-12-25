@@ -115,7 +115,10 @@ test('both configured: header takes precedence over the extractor', async () => 
   assert.strictEqual(extractorCalls, 0, 'extractor is not consulted when a valid header value is present')
 })
 
-test('neither configured: IP-based identifier is used', async () => {
+test('neither configured: IP-based identifier is used and spoofed forwarding headers cannot bypass it', async () => {
+  // Issue #4: with no identifier config, the identifier is Express's request.ip.
+  // With trust proxy disabled (default) it is the socket address, so spoofed
+  // X-Forwarded-For values must NOT create new identities.
   const middleware = createRateLimiter({
     timeFrameInMs: 100,
     maxHits: 1
@@ -127,8 +130,15 @@ test('neither configured: IP-based identifier is used', async () => {
   const blocked = await send(middleware, { 'x-forwarded-for': '10.0.0.1' }, '127.0.0.1')
   assert.strictEqual(blocked.res.statusCode, 429)
 
-  const other = await send(middleware, { 'x-forwarded-for': '10.0.0.2' }, '127.0.0.1')
-  assert.strictEqual(other.nextCalled, true, 'different forwarded-for value is a different client')
+  // A spoofed forwarded-for value must not create a new identity: same remote
+  // address means the same bucket, so the request stays blocked.
+  const spoofed = await send(middleware, { 'x-forwarded-for': '10.0.0.2' }, '127.0.0.1')
+  assert.strictEqual(spoofed.nextCalled, false, 'spoofed forwarded-for value must not bypass the rate limit')
+  assert.strictEqual(spoofed.res.statusCode, 429)
+
+  // A genuinely different remote address is a different client.
+  const otherIp = await send(middleware, {}, '10.0.0.9')
+  assert.strictEqual(otherIp.nextCalled, true, 'a different remote address is a different client')
 })
 
 test('extractor returning an empty string falls back to the IP identifier', async () => {
@@ -144,8 +154,14 @@ test('extractor returning an empty string falls back to the IP identifier', asyn
   const blocked = await send(middleware, { 'x-forwarded-for': '10.0.0.1' }, '127.0.0.1')
   assert.strictEqual(blocked.res.statusCode, 429, 'same IP is rate limited via the fallback identifier')
 
-  const other = await send(middleware, { 'x-forwarded-for': '10.0.0.2' }, '127.0.0.1')
-  assert.strictEqual(other.nextCalled, true, 'different IP gets its own bucket')
+  // Issue #4: the fallback identifier is the socket address, not the
+  // spoofable X-Forwarded-For header. A different remote address gets its own
+  // bucket; a spoofed header from the same address does not.
+  const otherIp = await send(middleware, {}, '10.0.0.9')
+  assert.strictEqual(otherIp.nextCalled, true, 'a different remote address gets its own bucket')
+
+  const spoofed = await send(middleware, { 'x-forwarded-for': '10.0.0.2' }, '127.0.0.1')
+  assert.strictEqual(spoofed.nextCalled, false, 'spoofed forwarded-for value must not bypass the rate limit')
 })
 
 test('extractor returning undefined or null falls back to the IP identifier', async () => {
@@ -162,8 +178,13 @@ test('extractor returning undefined or null falls back to the IP identifier', as
     const blocked = await send(middleware, { 'x-forwarded-for': '10.0.0.1' }, '127.0.0.1')
     assert.strictEqual(blocked.res.statusCode, 429)
 
-    const other = await send(middleware, { 'x-forwarded-for': '10.0.0.2' }, '127.0.0.1')
-    assert.strictEqual(other.nextCalled, true, 'different IP gets its own bucket')
+    // Issue #4: the fallback identifier is the socket address, so a different
+    // remote address gets its own bucket while spoofed headers do not.
+    const otherIp = await send(middleware, {}, '10.0.0.9')
+    assert.strictEqual(otherIp.nextCalled, true, 'a different remote address gets its own bucket')
+
+    const spoofed = await send(middleware, { 'x-forwarded-for': '10.0.0.2' }, '127.0.0.1')
+    assert.strictEqual(spoofed.nextCalled, false, 'spoofed forwarded-for value must not bypass the rate limit')
   }
 })
 
@@ -182,8 +203,13 @@ test('extractor throwing an exception does not crash the application', async () 
   const blocked = await send(middleware, { 'x-forwarded-for': '10.0.0.1' }, '127.0.0.1')
   assert.strictEqual(blocked.res.statusCode, 429)
 
-  const other = await send(middleware, { 'x-forwarded-for': '10.0.0.2' }, '127.0.0.1')
-  assert.strictEqual(other.nextCalled, true, 'different IP gets its own bucket')
+  // Issue #4: the fallback identifier is the socket address, so a different
+  // remote address gets its own bucket while spoofed headers do not.
+  const otherIp = await send(middleware, {}, '10.0.0.9')
+  assert.strictEqual(otherIp.nextCalled, true, 'a different remote address gets its own bucket')
+
+  const spoofed = await send(middleware, { 'x-forwarded-for': '10.0.0.2' }, '127.0.0.1')
+  assert.strictEqual(spoofed.nextCalled, false, 'spoofed forwarded-for value must not bypass the rate limit')
 })
 
 test('invalid identifier configurations throw RL::INVALID_CONFIG', () => {

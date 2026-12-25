@@ -133,3 +133,10 @@ dist/
 
 # powershell script
 *.ps1
+
+# Editor and IDE specific files
+.vscode/
+.idea/
+*.sublime*
+*.swp
+*.swo
